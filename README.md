@@ -134,7 +134,7 @@ preload). Boot fail-fasts if the extension doesn't load (`vec_version()` self-ch
 
 ## Package contract
 
-Inputs (env/`-p`): `instanceType` (t4g.micro), `autoDelete`, `servicePort`, `sqlTimeoutMs`,
+Inputs (env/`-p`): `dbInstanceType` (t4g.micro; historical name `instanceType`), `autoDelete`, `servicePort`, `sqlTimeoutMs`,
 `maxInflightPerApp`, `maxLiveWorkers`, `registryPollSeconds`, `litestreamSyncIntervalMs`,
 `litestreamRetention`, `litestreamL0Retention`, `litestreamL0RetentionCheckInterval`,
 `litestreamLevelIntervals`, `amiId`, `telegramBotTokenParam` (SSM SecureString *name*),
