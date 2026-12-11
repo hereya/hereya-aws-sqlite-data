@@ -1,5 +1,5 @@
 name: dilaya/aws-sqlite-data
-version: 0.1.68
+version: 0.1.69
 description: "Durable SQLite storage for Dilaya: S3-replicated (Litestream) per-app SQLite files served by an HTTP Data API on a self-healing EC2 Spot singleton, fronted by an IAM-authorized API Gateway."
 visibility: private
 iac: cdk
@@ -69,10 +69,18 @@ parameters:
     description: "Attente maximale de la preuve d'arrêt UNE FOIS qu'une devancière vivante a accusé réception, en millisecondes (défaut 300000, soit 5 min). Long exprès, et gratuit : la devancière sert pendant toute cette attente. Couvre le temps que met CloudFormation à constater que la remplaçante est en service puis à terminer l'ancienne. À l'expiration la remplaçante continue avec une erreur explicite nommant la devancière : c'est le cas d'une devancière BLOQUÉE, à examiner."
     mandatory: false
     default: "300000"
-  memoryHeadroomBytes:
-    description: "Seuil d'alerte sur la mémoire disponible de la VM des bases, en octets (défaut 157286400, soit 150 Mo). C'est le plafond RÉEL du nombre d'apps qu'une instance peut tenir : litestream coûte environ 0,27 Mo de mémoire par base au-delà d'un socle fixe de ~65 Mo (mesuré de 20 à 1000 bases le 24/08/2026 avec scripts/loadtest.mjs ; la première lecture, 56,9 Mo divisés par 61, donnait « 0,93 Mo par base » et surestimait le coût marginal d'un facteur 3,4 — l'essentiel de ce total est un socle payé UNE fois) et l'instance par défaut n'a que 916 Mo — le mur est la mémoire, et il arrive bien avant n'importe quelle facture. Avant cette version, ce chiffre ne s'obtenait qu'en ouvrant une session SSM et en tapant `ps` à la main, autant dire jamais. L'alarme ne se déclenche PAS sur données manquantes, contrairement à ses voisines : une absence ici veut dire que le battement s'est arrêté, et l'alarme de battement le dit déjà — deux alertes pour un seul incident, c'est du bruit. Monter le seuil si l'instance est plus grosse."
+  dbInstanceType:
+    description: "Taille de la VM des bases : t4g.micro (défaut), t4g.small, t4g.medium, t4g.large, t4g.xlarge ou t4g.2xlarge ; toute autre valeur est refusée au synth. Changer la valeur REMPLACE la VM comme une montée d'AMI (passation de quelques secondes si handoverEnabled, sinon ~1 min), dans les deux sens : les bases reviennent de S3. Vide (défaut) = l'ancien nom instanceType, sinon t4g.micro. Vaut pour toutes les cellules."
     mandatory: false
-    default: "157286400"
+    default: ""
+  fallbackInstanceType:
+    description: "Taille prise par l'ASG quand AWS n'a plus de machine de la taille voulue. Vide (défaut) = la taille juste au-dessus. Une taille plus petite que celle de la VM est refusée : les bases n'y tiendraient pas."
+    mandatory: false
+    default: ""
+  memoryHeadroomBytes:
+    description: "Seuil d'alerte sur la mémoire disponible de la VM des bases, en octets. Vide (défaut) = la règle des 70 % : alerte quand il reste moins de 30 % de la mémoire de la taille choisie (~290 Mo pour t4g.micro). La mémoire est le plafond réel du nombre d'apps qu'une instance peut tenir (litestream : ~65 Mo fixes + ~0,27 Mo par base, mesuré le 24/08/2026). L'alarme ne se déclenche PAS sur données manquantes : une absence veut dire que le battement s'est arrêté, et l'alarme de battement le dit déjà."
+    mandatory: false
+    default: ""
   diskHeadroomBytes:
     description: "Seuil d'alerte sur l'espace disque libre de la VM des bases, en octets (défaut 1610612736, soit 1,5 Gio). C'est la TROISIÈME ressource de la machine, et la seule qu'elle ne sait jamais reprendre : l'éviction rend un fil et de la mémoire, mais l'app évincée GARDE son fichier, et les bases des clients supprimés ne s'effacent pas non plus — cette courbe ne fait que monter. Un volume plein, c'est SQLITE_FULL sur les écritures de TOUTES les orgs à la fois, et jusqu'à cette version aucun instrument ne pouvait le voir venir : le battement bat, la mémoire est libre, les fils vont bien, CloudFront sert du 200, tout reste vert jusqu'à la première erreur. Mesuré en production le 25/08/2026 : volume de 8,5 Go déjà à 52 %, 4,14 Go libres, dont 2,10 Go de bases — et ces 2,10 Go ne sont pas ce que la taille des bases laisse croire, seuls 726 Mo sont des fichiers app.db, les 1,37 Go restants sont les répertoires de préparation locaux de litestream (~1,9x les bases qu'ils répliquent). À ~0,5 Go par mois de croissance, 1,5 Gio laisse environ trois mois pour agrandir le volume gp3 (opération en ligne) de façon délibérée. Comme sa jumelle mémoire, l'alarme ne se déclenche PAS sur données manquantes : une absence ici veut dire que le battement s'est arrêté, et cette alarme-là le dit déjà."
     mandatory: false
