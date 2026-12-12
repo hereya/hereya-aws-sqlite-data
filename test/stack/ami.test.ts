@@ -76,8 +76,8 @@ function imageIdIn(region: string, id: string): unknown {
 }
 
 test("each pinned region gets its own pin — eu-west-1 unchanged, ca-central-1 the same image's Montréal id", () => {
-  assert.equal(imageIdIn("eu-west-1", "TestStackAmiEu"), "ami-0de87fbaed6c2b1f8");
-  assert.equal(imageIdIn("ca-central-1", "TestStackAmiCa"), "ami-021b70f5c58316373");
+  assert.equal(imageIdIn("eu-west-1", "TestStackAmiEu"), "ami-0ae12f54f30666005");
+  assert.equal(imageIdIn("ca-central-1", "TestStackAmiCa"), "ami-0c512b54bf3df48eb");
 });
 
 test("an unpinned region is refused at synth, with what to do", () => {
@@ -94,7 +94,7 @@ test("an explicit amiId still works in an unpinned region", () => {
 });
 
 test("another region's pin passed as amiId is refused (it does not exist here)", () => {
-  process.env.amiId = "ami-0de87fbaed6c2b1f8";
+  process.env.amiId = "ami-0ae12f54f30666005";
   try {
     assert.throws(() => imageIdIn("ca-central-1", "TestStackAmiWrongRegion"), /eu-west-1 and does not exist in ca-central-1/);
   } finally {
