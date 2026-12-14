@@ -36,7 +36,7 @@ connector Lambda ──SigV4──▶ API Gateway (HTTP API, IAM auth)
 - **App lifecycle is runtime**: adding an app = a DynamoDB registry row (`org_id`,
   `sk=app#<appId>`, `status=active`) — discovered by poll, `POST /admin/sync`, or
   request-path hot-add (restore-before-first-query). Never a CDK redeploy.
-- **Six alarms on one topic** (`AlertTopic` → the Telegram relay when its two inputs are set):
+- **Six alarms on one topic** (`AlertTopic` → the `HeartbeatRelay`, built when its Telegram pair OR `alarmConnectorFunctionArn` is set — Telegram and the ops-agent wake are independent, optional halves):
   `<stack>-heartbeat` and `<stack>-no-instance` watch liveness (dead-man treatment — missing data
   BREACHES); `<stack>-registry-system-errors` and `<stack>-registry-throttles` watch the registry
   table's `SystemErrors`/`ThrottledRequests` (≥1 over 5 min, missing data is HEALTHY);
@@ -138,7 +138,9 @@ Inputs (env/`-p`): `instanceType` (t4g.micro), `autoDelete`, `servicePort`, `sql
 `maxInflightPerApp`, `maxLiveWorkers`, `registryPollSeconds`, `litestreamSyncIntervalMs`,
 `litestreamRetention`, `litestreamL0Retention`, `litestreamL0RetentionCheckInterval`,
 `litestreamLevelIntervals`, `amiId`, `telegramBotTokenParam` (SSM SecureString *name*),
-`telegramChatId`.
+`telegramChatId`, `alarmConnectorFunctionArn` (the connector Lambda the relay wakes on each alarm
+transition, with the connector package's own envelope — the connector lands it in the ops console;
+wake-only is valid, Telegram is optional since 0.1.70).
 
 **The housekeeping cadences are the S3 request bill; `litestreamSyncIntervalMs` is the loss
 window. They are different axes.** Litestream runs the L0 retention sweep and each compaction
