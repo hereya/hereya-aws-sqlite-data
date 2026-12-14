@@ -1,5 +1,5 @@
 name: dilaya/aws-sqlite-data
-version: 0.1.69
+version: 0.1.70
 description: "Durable SQLite storage for Dilaya: S3-replicated (Litestream) per-app SQLite files served by an HTTP Data API on a self-healing EC2 Spot singleton, fronted by an IAM-authorized API Gateway."
 visibility: private
 iac: cdk
@@ -10,11 +10,15 @@ parameters:
     mandatory: false
     default: "false"
   telegramBotTokenParam:
-    description: "Nom du paramètre SSM portant le jeton du bot Telegram qui relaie les alarmes (heartbeat mort / ASG à zéro instance) — jamais le jeton lui-même. Peut pointer sur la fiche de credentials du connecteur ({\"bot_token\":…,\"secret_token\":…}) : le relais en extrait bot_token. Vide (défaut) -> aucune Lambda de relais n'est créée et le topic d'alarme reste sans abonné. DOIT être fourni avec telegramChatId."
+    description: "Nom du paramètre SSM portant le jeton du bot Telegram qui relaie les alarmes (heartbeat mort / ASG à zéro instance) — jamais le jeton lui-même. Peut pointer sur la fiche de credentials du connecteur ({\"bot_token\":…,\"secret_token\":…}) : le relais en extrait bot_token. Vide (défaut) -> pas de moitié Telegram ; le relais n'existe alors que si alarmConnectorFunctionArn est fourni (sinon aucune Lambda de relais, topic sans abonné). DOIT être fourni avec telegramChatId."
     mandatory: false
     default: ""
   telegramChatId:
-    description: "Chat id Telegram prévenu quand une alarme bascule (et quand elle se rétablit). DOIT être fourni avec telegramBotTokenParam — les deux conditionnent la création du relais."
+    description: "Chat id Telegram prévenu quand une alarme bascule (et quand elle se rétablit). DOIT être fourni avec telegramBotTokenParam — les deux conditionnent la moitié Telegram du relais."
+    mandatory: false
+    default: ""
+  alarmConnectorFunctionArn:
+    description: "ARN (non qualifié) de la Lambda du connecteur Dilaya à réveiller sur chaque bascule d'alarme de cette pile : le relais l'invoque avec la même enveloppe que le relais du paquet connecteur (aucun locataire dedans ; la destination est la configuration du connecteur, qui écrit l'alarme dans le fil console de l'app d'exploitation). Suffit seul à créer le relais (Telegram facultatif). Droit accordé : lambda:InvokeFunction sur CET ARN uniquement. Vide (défaut) -> pas de réveil. ⚠️ Ne le passer que là où le connecteur visé a alarmInboxOrg/alarmInboxApp : sinon il lève à chaque enveloppe et le relais échoue."
     mandatory: false
     default: ""
   litestreamL0RetentionCheckInterval:
