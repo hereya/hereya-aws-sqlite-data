@@ -62,7 +62,7 @@ export function buildServer(deps: ServerDeps): Server {
       if (route === "GET /stats") {
         orgId = url.searchParams.get("org_id") ?? undefined;
         appId = url.searchParams.get("app_id") ?? undefined;
-        enforceCapability(capHeader, route, orgId, appId);
+        await enforceCapability(capHeader, route, orgId, appId);
         await freshenIfRelayed(req, orgId, appId);
         const stats = await handleStats(url);
         audit({ ts: new Date().toISOString(), route, orgId, appId, allowed: true, ms: Date.now() - started });
@@ -80,7 +80,7 @@ export function buildServer(deps: ServerDeps): Server {
       // Capability gate BEFORE the handler runs, on the exact (org, app) the
       // handler will act on. /admin/sync carries no pair and is not gated.
       if (CAPABILITY_GATED_POST.has(url.pathname)) {
-        enforceCapability(capHeader, route, orgId, appId);
+        await enforceCapability(capHeader, route, orgId, appId);
       }
       await freshenIfRelayed(req, orgId, appId);
       let payload: unknown;

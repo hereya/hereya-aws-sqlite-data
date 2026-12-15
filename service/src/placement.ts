@@ -5,10 +5,9 @@
 // without changing anything production can observe: there is still one cell,
 // and an app with no placement row belongs to it.
 //
-// A CELL is one serving VM plus its replacement slot — the unit that survives
-// an instance roll. Placement is keyed by cell, never by instance id: an
-// instance id changes at every deploy, and a placement that had to be rewritten
-// for 100 apps on each roll would put a per-app loop back on the outage path.
+// A CELL is one serving VM plus its replacement slot — the unit that survives an instance roll. Placement is keyed by
+// cell, never by instance id: an instance id changes at every deploy, and a placement that had to be rewritten for 100
+// apps on each roll would put a per-app loop back on the outage path.
 //
 // Rows live in a fixed partition of the registry table (the `_writestats` /
 // `_handover` trick — org ids are UUIDs, so the literal cannot collide):
@@ -18,10 +17,9 @@
 // **No row = the origin cell.** That is what lets this ship with no migration:
 // the partition is empty, so the origin cell owns everything, exactly as before.
 //
-// An ORG row (sk = "<orgId>", no slash) places every app of that org that has
-// no row of its own — how a NEW org lands on another cell while no VM may write
-// here yet (t_dbmove_p3_relay_cells). ⚠️ Only for an org with no database yet:
-// a row is a statement of where the file IS, it moves nothing.
+// An ORG row (sk = "<orgId>", no slash) places every app of that org that has no row of its own — how a NEW org lands on
+// another cell while no VM may write here yet (t_dbmove_p3_relay_cells). ⚠️ Only for an org with no database yet: a row
+// is a statement of where the file IS, it moves nothing.
 import { DynamoDBClient, QueryCommand, type AttributeValue } from "@aws-sdk/client-dynamodb";
 import { ServiceError } from "./errors.ts";
 import type { AppRef, Registry, RegistryStatus } from "./registry.ts";
@@ -193,6 +191,9 @@ export class PlacedRegistry implements Registry {
 
   lookup(orgId: string, appId: string): Promise<RegistryStatus> {
     return this.inner.lookup(orgId, appId);
+  }
+  async tokenFloor(orgId: string, appId: string): Promise<number> {
+    return (await this.inner.tokenFloor?.(orgId, appId)) ?? 0;
   }
 
   heldHere(orgId: string, appId: string): Promise<boolean> {

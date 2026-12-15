@@ -14,7 +14,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 
 export type CapabilityResult =
-  | { ok: true; orgId: string; appId: string }
+  | { ok: true; orgId: string; appId: string; exp: number }
   | { ok: false; reason: string };
 
 /** base64url (no padding) HMAC-SHA256 of `signingInput` under a UTF-8 `secret`. */
@@ -56,7 +56,7 @@ export function verifyCapability(token: string, secret: string, nowSec: number):
       return { ok: false, reason: "malformed" };
     }
     if (e < nowSec) return { ok: false, reason: "expired" };
-    return { ok: true, orgId: o, appId: a };
+    return { ok: true, orgId: o, appId: a, exp: e };
   } catch {
     // Defense in depth: any unforeseen throw still fails closed.
     return { ok: false, reason: "malformed" };

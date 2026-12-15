@@ -1,4 +1,5 @@
 import { appKeyOf } from "../apps.ts";
+import { BACKEND_MIN_REMAINING_S } from "../caller.ts";
 import { verifyCapability } from "../capability.ts";
 import { ServiceError } from "../errors.ts";
 import type { Authorize, ServerDeps } from "./deps.ts";
@@ -9,7 +10,7 @@ export interface Gate {
     routeName: string,
     orgId: string | undefined,
     appId: string | undefined,
-  ) => void;
+  ) => Promise<void>;
   authorize: Authorize;
   /** Throws MISPLACED when another cell holds the app. */
   assertHeldHere: (orgId: string, appId: string) => Promise<void>;
@@ -22,23 +23,29 @@ export function createGate(deps: ServerDeps): Gate {
    * Capability gate — binds the SigV4 caller to the (org, app) it operates on.
    * ADDITIONAL to authorize(); never a replacement. Runs before any DB work.
    *   - header present → must verify AND its (org, app) must equal the request's
-   *     pair, else CAPABILITY_DENIED (403).
+   *     pair, else CAPABILITY_DENIED (403). A backend's static token must also
+   *     reach the app's `tokenFloor`: below it, it was replaced by a newer one.
+   *     The connector's own tokens live minutes and are not concerned.
    *   - header absent  → enforce=true denies; enforce=false allows but logs a
    *     distinct cap_missing warn (the rollout-compat window).
    */
-  function enforceCapability(
+  async function enforceCapability(
     capHeader: string | undefined,
     routeName: string,
     orgId: string | undefined,
     appId: string | undefined,
-  ): void {
+  ): Promise<void> {
     if (capHeader !== undefined) {
-      const res = verifyCapability(capHeader, cfg.capabilitySecret, Math.floor(Date.now() / 1000));
+      const nowSec = Math.floor(Date.now() / 1000);
+      const res = verifyCapability(capHeader, cfg.capabilitySecret, nowSec);
       if (!res.ok) {
         throw new ServiceError("CAPABILITY_DENIED", `capability rejected: ${res.reason}`);
       }
       if (res.orgId !== orgId || res.appId !== appId) {
         throw new ServiceError("CAPABILITY_DENIED", "capability rejected: pair_mismatch");
+      }
+      if (res.exp - nowSec > BACKEND_MIN_REMAINING_S && res.exp < ((await registry.tokenFloor?.(res.orgId, res.appId)) ?? 0)) {
+        throw new ServiceError("CAPABILITY_DENIED", "capability rejected: replaced");
       }
       return;
     }
