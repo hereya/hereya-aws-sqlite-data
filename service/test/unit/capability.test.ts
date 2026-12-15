@@ -17,7 +17,7 @@ const NOW = 1_800_000_000;
 test("round-trips a freshly minted token", () => {
   const token = mint(SECRET, "org-a", "app-1", NOW + 300);
   const res = verifyCapability(token, SECRET, NOW);
-  assert.deepEqual(res, { ok: true, orgId: "org-a", appId: "app-1" });
+  assert.deepEqual(res, { ok: true, orgId: "org-a", appId: "app-1", exp: NOW + 300 });
 });
 
 test("wrong secret → bad_signature", () => {

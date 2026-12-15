@@ -24,6 +24,11 @@ export interface Registry {
   listActive(): Promise<AppRef[]>;
   reload(): Promise<void>;
   /**
+   * The lowest expiry (epoch seconds) a backend's static token may carry for this
+   * app; 0 = any. From the same row and cache as `lookup`.
+   */
+  tokenFloor?(orgId: string, appId: string): Promise<number>;
+  /**
    * Whether THIS cell holds the app (placement.ts). Absent = a registry with no
    * notion of placement, i.e. one cell that holds everything.
    */
@@ -37,6 +42,7 @@ interface FileEntry {
   org_id: string;
   app_id: string;
   status: string;
+  cap_min_exp?: number;
 }
 
 /**
@@ -52,7 +58,7 @@ export class DdbRegistry implements Registry {
   private readonly tableName: string;
   private readonly cacheMs: number;
   private readonly now: () => number;
-  private readonly cache = new Map<string, { status: RegistryStatus; at: number }>();
+  private readonly cache = new Map<string, { status: RegistryStatus; minExp: number; at: number }>();
 
   constructor(opts: {
     tableName: string;
@@ -69,28 +75,39 @@ export class DdbRegistry implements Registry {
   }
 
   async lookup(orgId: string, appId: string): Promise<RegistryStatus> {
+    return (await this.read(orgId, appId)).status;
+  }
+
+  async tokenFloor(orgId: string, appId: string): Promise<number> {
+    return (await this.read(orgId, appId)).minExp;
+  }
+
+  private async read(orgId: string, appId: string): Promise<{ status: RegistryStatus; minExp: number }> {
     const key = `${orgId}/${appId}`;
     const cached = this.cache.get(key);
-    if (cached && this.now() - cached.at < this.cacheMs) return cached.status;
+    if (cached && this.now() - cached.at < this.cacheMs) return cached;
     let status: RegistryStatus;
+    let minExp: number;
     try {
       const res = await this.client.send(
         new GetItemCommand({
           TableName: this.tableName,
           Key: { org_id: { S: orgId }, sk: { S: `app#${appId}` } },
           ConsistentRead: true,
-          ProjectionExpression: "#s",
+          ProjectionExpression: "#s, capMinExp",
           ExpressionAttributeNames: { "#s": "status" },
         }),
       );
       const raw = res.Item?.status?.S;
       status = raw === undefined ? "unknown" : raw === "active" ? "active" : "inactive";
+      minExp = Number(res.Item?.capMinExp?.N ?? 0);
     } catch (err) {
       // fail-closed: an unreachable registry denies, and the failure is not cached
       throw new ServiceError("UNAVAILABLE", `registry lookup failed: ${(err as Error).message}`);
     }
-    this.cache.set(key, { status, at: this.now() });
-    return status;
+    const row = { status, minExp, at: this.now() };
+    this.cache.set(key, row);
+    return row;
   }
 
   async listActive(): Promise<AppRef[]> {
@@ -134,6 +151,7 @@ export class DdbRegistry implements Registry {
 export class FileRegistry implements Registry {
   private readonly file: string;
   private entries = new Map<string, RegistryStatus>();
+  private floors = new Map<string, number>();
   private loadedMtimeMs = -1;
 
   constructor(file: string) {
@@ -144,6 +162,11 @@ export class FileRegistry implements Registry {
   async lookup(orgId: string, appId: string): Promise<RegistryStatus> {
     this.refresh();
     return this.entries.get(`${orgId}/${appId}`) ?? "unknown";
+  }
+
+  async tokenFloor(orgId: string, appId: string): Promise<number> {
+    this.refresh();
+    return this.floors.get(`${orgId}/${appId}`) ?? 0;
   }
 
   async listActive(): Promise<AppRef[]> {
@@ -180,11 +203,14 @@ export class FileRegistry implements Registry {
       throw new ServiceError("UNAVAILABLE", "registry file must be a JSON array");
     }
     const next = new Map<string, RegistryStatus>();
+    const floors = new Map<string, number>();
     for (const entry of parsed as FileEntry[]) {
       if (!entry || typeof entry.org_id !== "string" || typeof entry.app_id !== "string") continue;
       next.set(`${entry.org_id}/${entry.app_id}`, entry.status === "active" ? "active" : "inactive");
+      if (entry.cap_min_exp) floors.set(`${entry.org_id}/${entry.app_id}`, entry.cap_min_exp);
     }
     this.entries = next;
+    this.floors = floors;
     this.loadedMtimeMs = mtimeMs;
   }
 }
