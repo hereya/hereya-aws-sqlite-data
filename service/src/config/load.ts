@@ -79,7 +79,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     litestreamSocketPath: resolveSocketPath(env.LITESTREAM_SOCKET_PATH, litestreamConfigPath),
     replicaBaseUrl: (env.REPLICA_BASE_URL ?? "").replace(/\/+$/, ""),
     litestreamSyncIntervalMs: intEnv("LITESTREAM_SYNC_INTERVAL_MS", 1000),
-    litestreamRetention: env.LITESTREAM_RETENTION ?? "72h",
+    litestreamRetention: durationEnv("LITESTREAM_RETENTION", "720h"),
     litestreamSnapshotInterval: env.LITESTREAM_SNAPSHOT_INTERVAL ?? "6h",
     // The cadence Jonatan chose on 2026-08-24, after the scaling question:
     // 0.017 USD per app per month against 1.343 at litestream's own defaults.
