@@ -259,6 +259,8 @@ const steps = {
     const got = await listen(90_000, reread);
     check("after a restart, the app is re-read: nothing is lost", got.some(reread), JSON.stringify(got));
     check("the app that watches nothing is left alone", !got.some(of(PLAIN)));
+    // The machine stopping, then starting, each ask for a re-read: a write made while the second one waits is covered by it.
+    await listen(20_000);
     await must(WATCHED, insert("orders"));
     check("and a new watched write is announced", (await listen(60_000, named)).some(named));
   },
