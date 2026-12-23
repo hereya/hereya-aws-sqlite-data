@@ -6,6 +6,7 @@
 // transaction rolls back on reopen).
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { BUSY_TIMEOUT_MS } from "./busy-timeout.ts";
+import { ChangeDetector } from "./changes/detector.ts";
 import type { ErrorCode } from "./errors.ts";
 import {
   assertResponseSize,
@@ -29,11 +30,14 @@ interface ExecMessage {
   /** Bytes this statement may grow the file by (org quota); null = no
    *  ceiling; absent = keep the ceiling already set (the rest of a batch). */
   growBytes?: number | null;
+  watch?: readonly string[];
 }
 
 interface ControlMessage {
   id: number;
   action: "begin" | "commit" | "rollback" | "checkpoint" | "close";
+  /** The tables an automation watches (changes/); absent = none, nothing is installed. */
+  watch?: readonly string[];
 }
 
 type WorkerMessage = ExecMessage | ControlMessage;
@@ -49,6 +53,8 @@ interface WorkerReply {
   message?: string;
   /** SQLite's extended result code (node:sqlite `errcode`), when there is one. */
   sqliteCode?: number;
+  /** Watched tables whose committed content changed (changes/detector.ts). */
+  changed?: string[];
 }
 
 const dbPath = process.argv[2];
@@ -81,6 +87,7 @@ function openConn(): DatabaseSync {
 }
 
 const ceiling = new WriteCeiling();
+const detector = new ChangeDetector();
 
 function conn(useTx: boolean): DatabaseSync {
   if (useTx) {
@@ -143,6 +150,7 @@ function handle(msg: WorkerMessage): WorkerReply {
     case "exec": {
       const db = conn(msg.useTx);
       ceiling.apply(db, msg.growBytes, msg.useTx);
+      detector.before(db, msg.watch);
       try {
         const result = msg.mode === "script" ? execScript(msg) : execSingle(msg);
         return { id: msg.id, ok: true, result };
@@ -152,15 +160,19 @@ function handle(msg: WorkerMessage): WorkerReply {
     }
     case "begin":
       ceiling.resetTx();
+      detector.before(conn(true), msg.watch);
       conn(true).exec("BEGIN IMMEDIATE");
       return { id: msg.id, ok: true };
     case "commit":
       ceiling.resetTx();
+      detector.before(conn(true), msg.watch);
       conn(true).exec("COMMIT");
       return { id: msg.id, ok: true };
     case "rollback":
       ceiling.resetTx();
+      detector.before(conn(true), msg.watch);
       conn(true).exec("ROLLBACK");
+      detector.rolledBack(conn(true));
       return { id: msg.id, ok: true };
     case "checkpoint":
       // shutdown drain: fold the WAL into the main db so litestream's final
@@ -181,7 +193,8 @@ function handle(msg: WorkerMessage): WorkerReply {
 
 process.on("message", (msg: WorkerMessage) => {
   try {
-    process.send!({ ...handle(msg), tx: txConn?.isTransaction === true });
+    const reply = handle(msg);
+    process.send!({ ...reply, tx: txConn?.isTransaction === true, changed: detector.after() });
   } catch (err) {
     const isServiceShaped = typeof err === "object" && err !== null && "code" in err && "status" in err;
     const reply: WorkerReply = {
@@ -191,6 +204,7 @@ process.on("message", (msg: WorkerMessage) => {
       code: isServiceShaped ? ((err as { code: ErrorCode }).code) : "SQL_ERROR",
       message: err instanceof Error ? err.message : String(err),
       sqliteCode: typeof (err as { errcode?: unknown })?.errcode === "number" ? (err as { errcode: number }).errcode : undefined,
+      changed: detector.after(),
     };
     process.send!(reply);
   }

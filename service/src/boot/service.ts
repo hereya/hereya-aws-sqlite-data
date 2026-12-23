@@ -1,6 +1,7 @@
 // Strict boot order (spec §4): read registry → restore EVERY active app →
 // bind the HTTP API → start litestream replication → background loops → ready.
 // Any restore failure aborts the boot — never serve partially restored.
+import type { ChangeNoticesOptions } from "../changes/notices.ts";
 import type { Config } from "../config.ts";
 import { AppManager, appKeyOf } from "../apps.ts";
 import { Limiter } from "../limits.ts";
@@ -13,9 +14,9 @@ import { AppSync } from "../sync.ts";
 import { WriteStats } from "../write-stats.ts";
 import { TxRegistry } from "../tx.ts";
 import { assertVecLoadable } from "../vec.ts";
-import { resolveWorkerPath, WorkerPool } from "../worker-host.ts";
 import type { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { startCellsAndMoves } from "./moves.ts";
+import { createChangeNotices, createWorkerPool, startCatchUps } from "./changes.ts";
 import { createHandoverClient, createOrgQuotaReader, createRegistry } from "./deps.ts";
 import { logDiskVolume } from "./disk-log.ts";
 import { startEvictionSweep, startHeartbeat, startRefusalLog, startRegistryPoller, startTxSweeper } from "./loops.ts";
@@ -31,7 +32,7 @@ import { markWriter, wasWriter } from "../handover/writer-marker.ts";
 import type { RunningService } from "./types.ts";
 import { seedWriteStats } from "./write-stats-boot.ts";
 
-export async function bootService(cfg: Config, opts: { installSignalHandlers?: boolean } = {}): Promise<RunningService> {
+export async function bootService(cfg: Config, opts: { installSignalHandlers?: boolean; changes?: Partial<ChangeNoticesOptions> } = {}): Promise<RunningService> {
   // Phase timings for t_vm_boot_slim — an instrument, never a gate.
   const bootTimer = new BootTimer();
 
@@ -43,14 +44,8 @@ export async function bootService(cfg: Config, opts: { installSignalHandlers?: b
   const registry = createRegistry(cfg);
   const litestream = new Litestream(cfg);
   const txRegistry = new TxRegistry({ idleMs: cfg.txIdleMs, maxMs: cfg.txMaxMs });
-  const pool = new WorkerPool({
-    maxLiveWorkers: cfg.maxLiveWorkers,
-    waitForRoomMs: cfg.workerWaitMs,
-    workerPath: resolveWorkerPath(),
-    callbacks: { onTxInvalidated: (appKey) => txRegistry.deleteByAppKey(appKey) },
-    canEvict: (appKey) => !txRegistry.hasOpenTx(appKey),
-  });
-  const manager = new AppManager(cfg, pool);
+  const notices = createChangeNotices(cfg, registry, opts.changes);
+  const manager = new AppManager(cfg, createWorkerPool(cfg, txRegistry, registry, notices));
   const limiter = new Limiter({ maxPerApp: cfg.maxInflightPerApp, maxTotal: cfg.maxInflightTotal });
   const sync = new AppSync(registry, manager, litestream, cfg.bootRestoreConcurrency);
   const orgReader = createOrgQuotaReader(cfg); // the cap AND the freeze: one org row
@@ -184,7 +179,8 @@ export async function bootService(cfg: Config, opts: { installSignalHandlers?: b
   const evictionSweep = startEvictionSweep({ cfg, sync, writeStats, txRegistry, limiter });
 
   const refusals = startRefusalLog(cfg);
-  const heartbeat = startHeartbeat({ cfg, litestream, sync, stuckMoves: moves && (() => moves.stuck.count), relay: cells.relay });
+  const heartbeat = startHeartbeat({ cfg, litestream, sync, stuckMoves: moves && (() => moves.stuck.count), relay: cells.relay, noticeAgeSeconds: () => notices?.ageSeconds() ?? null });
+  startCatchUps(notices, registry, sync);
 
   logDiskVolume(cfg.dbDir);
 
@@ -203,6 +199,7 @@ export async function bootService(cfg: Config, opts: { installSignalHandlers?: b
       clearInterval(sweeper);
       clearInterval(poller);
       watcher?.stop();
+      notices?.stop();
       if (evictionSweep) clearInterval(evictionSweep);
       heartbeat.stop();
       await refusals?.stop();

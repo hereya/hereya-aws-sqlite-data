@@ -109,6 +109,7 @@ export async function startTestService(
     heartbeatDimension: "test",
     refusalLogGroup: "",
     refusalFlushMs: 60_000,
+    changeQueueUrl: "",
     imdsEnabled: false,
     drainMs: 100,
     cloudMapServiceId: "",

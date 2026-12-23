@@ -1,11 +1,13 @@
-import { readFileSync, statSync } from "node:fs";
 import {
   DynamoDBClient,
   GetItemCommand,
   ScanCommand,
   type AttributeValue,
 } from "@aws-sdk/client-dynamodb";
+import { WatchList, SWITCH_PARTITION, SWITCH_KEY } from "./changes/watch-list.ts";
 import { ServiceError } from "./errors.ts";
+
+export { FileRegistry } from "./registry/file-registry.ts";
 
 export type RegistryStatus = "active" | "inactive" | "unknown";
 
@@ -36,13 +38,8 @@ export interface Registry {
   /** The cell that holds the app, and a way to re-read it (relay.ts). */
   holderOf?(orgId: string, appId: string): Promise<string>;
   reloadPlacement?(): void;
-}
-
-interface FileEntry {
-  org_id: string;
-  app_id: string;
-  status: string;
-  cap_min_exp?: number;
+  /** Which tables of which apps an automation watches (changes/watch-list.ts). */
+  readonly watch?: WatchList;
 }
 
 /**
@@ -50,10 +47,11 @@ interface FileEntry {
  *   sk='org'          → org meta {status, displayName}
  *   sk='app#<appId>'  → app row {status: active|archived|deleting, name, ...}
  *   sk='name#<name>'  → name→appId alias (connector-side concern)
- * The VM only reads app rows. Positive/negative lookups are cached briefly;
- * backend errors are NEVER cached and always deny (fail-closed).
+ * The VM only reads app rows (and the `_watch` switch row, off the same scan).
+ * Positive/negative lookups are cached briefly; backend errors are NEVER cached and always deny (fail-closed).
  */
 export class DdbRegistry implements Registry {
+  readonly watch = new WatchList();
   private readonly client: DynamoDBClient;
   private readonly tableName: string;
   private readonly cacheMs: number;
@@ -94,13 +92,14 @@ export class DdbRegistry implements Registry {
           TableName: this.tableName,
           Key: { org_id: { S: orgId }, sk: { S: `app#${appId}` } },
           ConsistentRead: true,
-          ProjectionExpression: "#s, capMinExp",
+          ProjectionExpression: "#s, capMinExp, watchedTables",
           ExpressionAttributeNames: { "#s": "status" },
         }),
       );
       const raw = res.Item?.status?.S;
       status = raw === undefined ? "unknown" : raw === "active" ? "active" : "inactive";
       minExp = Number(res.Item?.capMinExp?.N ?? 0);
+      this.watch.observeRow(key, res.Item?.watchedTables);
     } catch (err) {
       // fail-closed: an unreachable registry denies, and the failure is not cached
       throw new ServiceError("UNAVAILABLE", `registry lookup failed: ${(err as Error).message}`);
@@ -112,105 +111,46 @@ export class DdbRegistry implements Registry {
 
   async listActive(): Promise<AppRef[]> {
     const refs: AppRef[] = [];
+    let watchOff = false;
     let startKey: Record<string, AttributeValue> | undefined;
     try {
       do {
         const res = await this.client.send(
           new ScanCommand({
             TableName: this.tableName,
-            FilterExpression: "begins_with(sk, :app) AND #s = :active",
-            ExpressionAttributeNames: { "#s": "status" },
-            ExpressionAttributeValues: { ":app": { S: "app#" }, ":active": { S: "active" } },
-            ProjectionExpression: "org_id, sk",
+            FilterExpression: "(begins_with(sk, :app) AND #s = :active) OR sk = :switch",
+            ExpressionAttributeNames: { "#s": "status", "#off": "off" },
+            ExpressionAttributeValues: {
+              ":app": { S: "app#" },
+              ":active": { S: "active" },
+              ":switch": { S: SWITCH_KEY },
+            },
+            ProjectionExpression: "org_id, sk, watchedTables, #off",
             ExclusiveStartKey: startKey,
           }),
         );
         for (const item of res.Items ?? []) {
           const orgId = item.org_id?.S;
           const sk = item.sk?.S;
-          if (orgId && sk?.startsWith("app#")) refs.push({ orgId, appId: sk.slice(4) });
+          if (orgId === SWITCH_PARTITION) {
+            if (sk === SWITCH_KEY) watchOff = item.off?.BOOL === true;
+            continue;
+          }
+          if (!orgId || !sk?.startsWith("app#")) continue;
+          refs.push({ orgId, appId: sk.slice(4) });
+          this.watch.observeScan(`${orgId}/${sk.slice(4)}`, item.watchedTables);
         }
         startKey = res.LastEvaluatedKey;
       } while (startKey);
     } catch (err) {
       throw new ServiceError("UNAVAILABLE", `registry scan failed: ${(err as Error).message}`);
     }
+    // Only a COMPLETE scan says anything about the switch.
+    this.watch.setOff(watchOff);
     return refs;
   }
 
   async reload(): Promise<void> {
     this.cache.clear();
-  }
-}
-
-/**
- * Local-dev registry: a JSON file of {org_id, app_id, status} entries,
- * re-read when its mtime changes. The DynamoDB registry lands with the AWS
- * wiring; this keeps the whole API testable on a laptop.
- */
-export class FileRegistry implements Registry {
-  private readonly file: string;
-  private entries = new Map<string, RegistryStatus>();
-  private floors = new Map<string, number>();
-  private loadedMtimeMs = -1;
-
-  constructor(file: string) {
-    if (!file) throw new Error("REGISTRY_FILE is required in file registry mode");
-    this.file = file;
-  }
-
-  async lookup(orgId: string, appId: string): Promise<RegistryStatus> {
-    this.refresh();
-    return this.entries.get(`${orgId}/${appId}`) ?? "unknown";
-  }
-
-  async tokenFloor(orgId: string, appId: string): Promise<number> {
-    this.refresh();
-    return this.floors.get(`${orgId}/${appId}`) ?? 0;
-  }
-
-  async listActive(): Promise<AppRef[]> {
-    this.refresh();
-    const active: AppRef[] = [];
-    for (const [key, status] of this.entries) {
-      if (status !== "active") continue;
-      const [orgId, appId] = key.split("/") as [string, string];
-      active.push({ orgId, appId });
-    }
-    return active;
-  }
-
-  async reload(): Promise<void> {
-    this.loadedMtimeMs = -1;
-    this.refresh();
-  }
-
-  private refresh(): void {
-    let mtimeMs: number;
-    try {
-      mtimeMs = statSync(this.file).mtimeMs;
-    } catch (err) {
-      throw new ServiceError("UNAVAILABLE", `registry file unreadable: ${(err as Error).message}`);
-    }
-    if (mtimeMs === this.loadedMtimeMs) return;
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(readFileSync(this.file, "utf8"));
-    } catch (err) {
-      throw new ServiceError("UNAVAILABLE", `registry file invalid: ${(err as Error).message}`);
-    }
-    if (!Array.isArray(parsed)) {
-      throw new ServiceError("UNAVAILABLE", "registry file must be a JSON array");
-    }
-    const next = new Map<string, RegistryStatus>();
-    const floors = new Map<string, number>();
-    for (const entry of parsed as FileEntry[]) {
-      if (!entry || typeof entry.org_id !== "string" || typeof entry.app_id !== "string") continue;
-      next.set(`${entry.org_id}/${entry.app_id}`, entry.status === "active" ? "active" : "inactive");
-      if (entry.cap_min_exp) floors.set(`${entry.org_id}/${entry.app_id}`, entry.cap_min_exp);
-    }
-    this.entries = next;
-    this.floors = floors;
-    this.loadedMtimeMs = mtimeMs;
   }
 }

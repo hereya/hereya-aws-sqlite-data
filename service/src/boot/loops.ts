@@ -99,8 +99,9 @@ export function startHeartbeat(args: {
   sync: AppSync;
   stuckMoves: (() => number) | null;
   relay: Relay | null;
+  noticeAgeSeconds?: () => number | null;
 }): Heartbeat {
-  const { cfg, litestream, sync, stuckMoves, relay } = args;
+  const { cfg, litestream, sync, stuckMoves, relay, noticeAgeSeconds } = args;
   const heartbeat = new Heartbeat(cfg, () => litestream.healthy, undefined, {
     litestreamPid: () => litestream.childPid,
     servedApps: () => sync.servedApps.length,
@@ -110,6 +111,7 @@ export function startHeartbeat(args: {
       replicationLagSeconds: () => litestream.replicationLagSeconds(),
       stuckMoves,
       relayStats: relay && (() => relay.stats),
+      noticeAgeSeconds,
     }),
   });
   heartbeat.start();

@@ -76,8 +76,9 @@ test("vmCount=2: the second cell has its own four alarms, on its OWN series", ()
   const one = buildTemplate();
   const two = withEnv({ vmCount: "2" }, buildTemplate);
   // +4 capacity alarms and +1 replication lag for cell 1, +2 per cell (move
-  // stuck, relay failures) that only exist with several cells (alarms/moves.ts).
-  assert.equal(count(two, "AWS::CloudWatch::Alarm"), count(one, "AWS::CloudWatch::Alarm") + 4 + 1 + 2 * 2);
+  // stuck, relay failures) that only exist with several cells (alarms/moves.ts), and +1 age of the
+  // change notices for cell 1 (change-queue.ts).
+  assert.equal(count(two, "AWS::CloudWatch::Alarm"), count(one, "AWS::CloudWatch::Alarm") + 4 + 1 + 2 * 2 + 1);
   const heartbeats = Object.values(two.findResources("AWS::CloudWatch::Alarm"))
     .map((a) => (a as { Properties: { MetricName: string; Dimensions: { Name: string; Value: unknown }[] } }).Properties)
     .filter((p) => p.MetricName === "Heartbeat");
