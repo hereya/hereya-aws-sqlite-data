@@ -25,6 +25,9 @@ interface Job {
 export interface AppWorkerCallbacks {
   /** Fired when the executor died (timeout/crash) and any open tx is gone. */
   onTxInvalidated: (appKey: string) => void;
+  /** The app's watched tables, read as each job leaves; and what a job changed (changes/). */
+  watchFor?: (appKey: string) => readonly string[] | undefined;
+  onChanged?: (appKey: string, tables: string[]) => void;
 }
 const CLOSE_GRACE_MS = 1000;
 
@@ -117,13 +120,14 @@ export class AppWorker {
     // Every handler ignores events from a child that is no longer current:
     // a deadline-killed child's late 'exit' (or a reply racing the SIGKILL)
     // must never touch the fresh child's state.
-    child.on("message", (reply: { id: number; ok: boolean; tx?: boolean; result?: StatementResult; code?: ErrorCode; message?: string; sqliteCode?: number }) => {
+    child.on("message", (reply: { id: number; ok: boolean; tx?: boolean; result?: StatementResult; code?: ErrorCode; message?: string; sqliteCode?: number; changed?: string[] }) => {
       if (this.child !== child) return;
       const job = this.inflight;
       if (!job || reply.id === 0) return;
       this.clearTimer();
       this.inflight = null;
       this.txHold.set(reply.tx === true);
+      if (reply.changed) this.callbacks.onChanged?.(this.appKey, reply.changed);
       if (reply.ok) job.resolve(reply.result);
       else job.reject(new ServiceError(reply.code ?? "SQL_ERROR", reply.message ?? "sql error", reply.sqliteCode));
       this.pump();
@@ -148,6 +152,8 @@ export class AppWorker {
     this.inflight = job;
     const id = this.nextId++;
     job.msg.id = id;
+    const watch = this.callbacks.watchFor?.(this.appKey);
+    if (watch) job.msg.watch = watch;
     try {
       this.ensureChild().send(job.msg);
     } catch (err) {

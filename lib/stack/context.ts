@@ -9,6 +9,7 @@ import type * as s3assets from "aws-cdk-lib/aws-s3-assets";
 import type * as secretsmanager from "aws-cdk-lib/aws-secretsmanager";
 import type * as servicediscovery from "aws-cdk-lib/aws-servicediscovery";
 import type * as sns from "aws-cdk-lib/aws-sns";
+import type * as sqs from "aws-cdk-lib/aws-sqs";
 import type * as ssm from "aws-cdk-lib/aws-ssm";
 
 /**
@@ -56,6 +57,9 @@ export interface StackContext {
   // --- instance ---
   role: iam.Role;
   capabilitySecret: secretsmanager.Secret;
+  /** Change notices, and those the engine kept failing on (change-queue.ts). */
+  changeQueue: sqs.Queue;
+  changeQueueSetAside: sqs.Queue;
   userData: ec2.UserData;
   launchTemplate: ec2.LaunchTemplate;
   asg: autoscaling.AutoScalingGroup;

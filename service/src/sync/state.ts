@@ -98,6 +98,8 @@ export class SyncState {
    * apps this instance has not been asked about yet.
    */
   touchSink: TouchSink | null = null;
+  /** An app joined the served set AFTER boot: hot-add, or arrival from another cell. */
+  onJoined: ((appKey: string) => void) | null = null;
   /** Boot-restore fan-out width; see bootRestoreAll. Defaults to the serial
    *  behaviour's successor rather than to 1, but callers that do not care
    *  (tests, the file registry) need not thread it through. */

@@ -12,6 +12,7 @@ import { createServiceArtifact } from "./stack/service-artifact.ts";
 import { createInstanceRole } from "./stack/instance-role.ts";
 import { createCapabilitySecret } from "./stack/capability-secret.ts";
 import { createRefusalLog } from "./stack/refusal-log.ts";
+import { createChangeAlarms, createChangeQueue } from "./stack/change-queue.ts";
 import { createUserData } from "./stack/instance-user-data.ts";
 import { createLaunchTemplate } from "./stack/launch-template.ts";
 import { createAsg } from "./stack/asg.ts";
@@ -62,6 +63,7 @@ export class HereyaAwsSqliteDataStack extends cdk.Stack {
     createInstanceRole(this, ctx);
     createCapabilitySecret(this, ctx);
     createRefusalLog(this, ctx);
+    createChangeQueue(this, ctx);
 
     createUserData(this, ctx);
     createLaunchTemplate(this, ctx);
@@ -73,6 +75,7 @@ export class HereyaAwsSqliteDataStack extends cdk.Stack {
     createRegistryAlarms(this, ctx);
     createCellAlarms(this, ctx);
     createMoveAlarms(this, ctx);
+    createChangeAlarms(this, ctx);
     createTelegramRelay(this, ctx);
 
     createOutputs(this, ctx);

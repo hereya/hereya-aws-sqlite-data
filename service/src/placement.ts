@@ -22,7 +22,9 @@
 // is a statement of where the file IS, it moves nothing.
 import { DynamoDBClient, QueryCommand, type AttributeValue } from "@aws-sdk/client-dynamodb";
 import { ServiceError } from "./errors.ts";
-import type { AppRef, Registry, RegistryStatus } from "./registry.ts";
+import type { AppRef } from "./registry.ts";
+
+export { PlacedRegistry } from "./placement/placed-registry.ts";
 
 export const PLACEMENT_PARTITION = "_placement";
 /** The cell that owns every app without a placement row. */
@@ -168,53 +170,5 @@ export class DdbPlacement implements Placement {
     this.owners = owners;
     this.loadedAt = this.now();
     return owners;
-  }
-}
-
-/**
- * The registry as THIS cell sees it. `listActive` is what the boot restore and
- * the reconcile build the served set from — and the reconcile DELETES the local
- * file of any served app missing from that list. So the filter lives here,
- * below every caller: a third path cannot forget it.
- *
- * `lookup` is left alone on purpose. "Active" and "held here" are two facts,
- * and the request gate needs to tell them apart (403 vs 421).
- */
-export class PlacedRegistry implements Registry {
-  private readonly inner: Registry;
-  private readonly placement: Placement;
-
-  constructor(inner: Registry, placement: Placement) {
-    this.inner = inner;
-    this.placement = placement;
-  }
-
-  lookup(orgId: string, appId: string): Promise<RegistryStatus> {
-    return this.inner.lookup(orgId, appId);
-  }
-  async tokenFloor(orgId: string, appId: string): Promise<number> {
-    return (await this.inner.tokenFloor?.(orgId, appId)) ?? 0;
-  }
-
-  heldHere(orgId: string, appId: string): Promise<boolean> {
-    return this.placement.isMine(orgId, appId);
-  }
-
-  holderOf(orgId: string, appId: string): Promise<string> {
-    return this.placement.holderOf(orgId, appId);
-  }
-
-  /** Placement only — what a relay re-reads on a peer's 421, without paying a registry Scan. */
-  reloadPlacement(): void {
-    this.placement.reload();
-  }
-
-  async listActive(): Promise<AppRef[]> {
-    return this.placement.filterMine(await this.inner.listActive());
-  }
-
-  async reload(): Promise<void> {
-    this.placement.reload();
-    await this.inner.reload();
   }
 }

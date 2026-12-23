@@ -129,6 +129,8 @@ export interface Config {
    *  (refusals.ts). Empty = not shipped. */
   refusalLogGroup: string;
   refusalFlushMs: number;
+  /** SQS queue the "these tables changed" notices go to (changes/). Empty = detection off. */
+  changeQueueUrl: string;
   imdsEnabled: boolean;
   drainMs: number;
   cloudMapServiceId: string;

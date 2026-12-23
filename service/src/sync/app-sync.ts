@@ -37,6 +37,11 @@ export class AppSync {
     this.state.touchSink = sink;
   }
 
+  /** Called with the key of every app that joins the served set after boot (changes/). */
+  onJoined(listener: (appKey: string) => void): void {
+    this.state.onJoined = listener;
+  }
+
   /** Spec §4 steps 2-3: restore every active app BEFORE the API binds. See ./boot-restore.ts. */
   async bootRestoreAll(): Promise<LitestreamApp[]> {
     return bootRestoreAll(this.state);

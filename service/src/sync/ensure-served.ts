@@ -51,6 +51,7 @@ export async function ensureServed(state: SyncState, orgId: string, appId: strin
         state.replicated.add(key);
         await state.litestream.apply(state.replicatedApps);
       });
+      if (!wasServed) state.onJoined?.(key);
       log({ event: wasServed ? "promoted" : "hot-add", orgId, appId });
     } catch (err) {
       // Roll back only what this call added, so a failure cannot leave the

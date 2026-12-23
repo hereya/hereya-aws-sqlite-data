@@ -12,7 +12,7 @@ export function createUserData(stack: cdk.Stack, ctx: StackContext): void {
 
 /** One cell's user data: identical for every cell but for `CELL_ID` (cells.ts). */
 export function buildCellUserData(stack: cdk.Stack, ctx: StackContext, cellId: string): ec2.UserData {
-  const { table, bucket, artifact, artifactParam, discoveryService, capabilitySecret } = ctx;
+  const { table, bucket, artifact, artifactParam, discoveryService, capabilitySecret, changeQueue } = ctx;
 
   return ec2.UserData.custom(
     buildUserData({
@@ -70,6 +70,8 @@ export function buildCellUserData(stack: cdk.Stack, ctx: StackContext, cellId: s
         HEARTBEAT_DIMENSION: stack.stackName,
         // Refused requests leave the VM (service/src/refusals.ts).
         REFUSAL_LOG_GROUP: refusalLogGroupName(stack.stackName),
+        // "These watched tables changed" (service/src/changes/).
+        CHANGE_QUEUE_URL: changeQueue.queueUrl,
         IMDS_ENABLED: "1",
         CLOUDMAP_SERVICE_ID: discoveryService.serviceId,
         // "0" is the origin: it owns every app that has no placement row

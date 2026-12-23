@@ -204,8 +204,27 @@ not determine. `2` is deliberately not `0`: a check that reports health while bl
 check. Run it before every publish, and on whatever schedule watches this package.
 
 Outputs: `dataApiUrl`, `awsRegion`, `registryTableName`, `sqliteReplicaBucketName`,
-`iamPolicySqliteDataApi` (execute-api:Invoke), `iamPolicySqliteRegistry` (DDB writes) —
+`iamPolicySqliteDataApi` (execute-api:Invoke), `iamPolicySqliteRegistry` (DDB writes),
+`iamPolicySqliteChangeQueue` (consume the change queue, replay what was set aside) —
 the `iamPolicy*` outputs auto-attach to the consuming app's Lambda role.
+
+### Watched tables: "this table changed" notices (0.1.73)
+
+An app whose registry row carries **`watchedTables`** has its writes to those tables announced on
+an SQS queue. No row carries it = nothing is installed in any executor and nothing is sent.
+
+| What | Exactly |
+|---|---|
+| Registry field | `watchedTables` on the app row (`org_id`, `app#<appId>`): a DynamoDB **String Set** of table names (case-insensitive). `ADD` / `DELETE` it with `UpdateItem`; DynamoDB drops the attribute with its last name |
+| Starting to watch | write the field, wait **60 s** (30 s of registry cache + the 20 s a statement may run + a margin), THEN take the baseline. An open transaction needs no longer wait: its COMMIT reports |
+| Queue | `<stackName>-changes` (standard; visibility 6 min, so a consumer's timeout must not exceed that; 14 days). After 5 failures a notice goes to `<stackName>-changes-dlq` |
+| Message | `{"v":1,"type":"tables-changed","orgId":"…","appId":"…","tables":["…"]}`; **no `tables` = re-read everything the app watches** |
+| Delay | 5 s after the last write, 30 s after the first at most; one notice per app |
+| Guarantees | at least once, no order, false positives possible: re-read and compare, never act on the notice itself |
+| Off switch | `PutItem {org_id:"_watch", sk:"switch", off:true}` in the registry table: detection stops on every cell within `registryPollSeconds`, no machine replaced. Delete the row to resume; every watched app is then re-read once |
+
+Alarms: `<stack>-change-notice-age` (a cell cannot reach the queue), `<stack>-change-queue-age`
+(nobody consumes it), `<stack>-change-set-aside` (the consumer kept failing).
 
 ## Development
 

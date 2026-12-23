@@ -57,6 +57,7 @@ export async function doSync(state: SyncState): Promise<{ added: number; removed
     const outcome = await state.litestream.restoreIfMissing(app);
     state.served.set(key, app);
     if (outcome !== "fresh") state.replicated.add(key);
+    state.onJoined?.(key);
     added += 1;
   }
 
