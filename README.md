@@ -204,8 +204,7 @@ not determine. `2` is deliberately not `0`: a check that reports health while bl
 check. Run it before every publish, and on whatever schedule watches this package.
 
 Outputs: `dataApiUrl`, `awsRegion`, `registryTableName`, `sqliteReplicaBucketName`,
-`iamPolicySqliteDataApi` (execute-api:Invoke), `iamPolicySqliteRegistry` (DDB writes),
-`iamPolicySqliteChangeQueue` (consume the change queue, replay what was set aside) —
+`iamPolicySqliteDataApi` (execute-api:Invoke), `iamPolicySqliteRegistry` (DDB writes) —
 the `iamPolicy*` outputs auto-attach to the consuming app's Lambda role.
 
 ### Watched tables: "this table changed" notices (0.1.73)
@@ -218,6 +217,7 @@ an SQS queue. No row carries it = nothing is installed in any executor and nothi
 | Registry field | `watchedTables` on the app row (`org_id`, `app#<appId>`): a DynamoDB **String Set** of table names (case-insensitive). `ADD` / `DELETE` it with `UpdateItem`; DynamoDB drops the attribute with its last name |
 | Starting to watch | write the field, wait **60 s** (30 s of registry cache + the 20 s a statement may run + a margin), THEN take the baseline. An open transaction needs no longer wait: its COMMIT reports |
 | Queue | `<stackName>-changes` (standard; visibility 6 min, so a consumer's timeout must not exceed that; 14 days). After 5 failures a notice goes to `<stackName>-changes-dlq` |
+| Consumer's rights | not an output: `iamPolicy*` outputs reach every role of the connector, authorizers included. `dilaya-aws-mcp-connector-lambda` grants its main Lambda alone, from the names above |
 | Message | `{"v":1,"type":"tables-changed","orgId":"…","appId":"…","tables":["…"]}`; **no `tables` = re-read everything the app watches** |
 | Delay | 5 s after the last write, 30 s after the first at most; one notice per app |
 | Guarantees | at least once, no order, false positives possible: re-read and compare, never act on the notice itself |
@@ -225,6 +225,13 @@ an SQS queue. No row carries it = nothing is installed in any executor and nothi
 
 Alarms: `<stack>-change-notice-age` (a cell cannot reach the queue), `<stack>-change-queue-age`
 (nobody consumes it), `<stack>-change-set-aside` (the consumer kept failing).
+
+### Node 24.24.0: SQLite 3.53.4 becomes 3.54.1 (0.1.73)
+
+One statement that used to pass is now refused with `SQL_ERROR`: `ALTER TABLE` may no longer create a
+column named like the row id. `ADD COLUMN rowid` / `oid` / `_rowid_` answers "cannot add rowid
+alias", and `RENAME COLUMN x TO _rowid_` (or the two others) "cannot rename to rowid alias".
+`CREATE TABLE` with such a column still works.
 
 ## Development
 
@@ -248,6 +255,7 @@ node scripts/acceptance/cut-network.mjs <stackName>               # SG swap → 
 node scripts/acceptance/quota.mjs <dataApiUrl> <registryTable>    # db cap: refused past it, reads/DELETE/VACUUM still pass, lifting it unblocks
 node scripts/acceptance/noisy-neighbor.mjs <stackName>            # flood one app → other app unaffected
 .toolchain/node/bin/node scripts/acceptance/restore-legacy-0-3.mjs <stackName>  # 0.3-format replica restored by the 0.5 service
+.toolchain/node/bin/node scripts/acceptance/watched-trial.mjs dilayadev-<name> <step>  # watched tables, step by step (its header has the whole trial, up and back)
 ```
 
 ## Ops runbook

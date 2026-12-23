@@ -1069,6 +1069,13 @@ switch) is in README "Watched tables". What matters when touching it:
   from another cell), switch back on. A NEW way to lose an executor or a process must do the same.
 - The engine's failures are the queue's business: 5 receives, then `-changes-dlq` and its alarm;
   replay with `StartMessageMoveTask` once repaired.
+- **The queue is never exported** (no `iamPolicy*` output): those are attached to the connector's auth
+  Lambda and site authorizer too. Its package writes the grant itself, main Lambda only.
+- **Time is `performance.now()`** in `notices.ts`: a wall clock set back would arm the only timer an hour
+  ahead and clamp the age to 0, so the alarm would sleep through it.
+- Node 24.24.0 came with it: SQLite 3.53.4 → 3.54.1, which refuses to ADD or RENAME a column to
+  `rowid` / `oid` / `_rowid_` (README).
+- `scripts/acceptance/watched-trial.mjs` is the trial on a throwaway stack.
 - Measured on a laptop, IPC included (median): small write 24 µs before and after with nothing
   watched, 28-35 µs watched; a 50 000-row import is the same in all three cases (17-21 ms).
 

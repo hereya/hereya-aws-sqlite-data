@@ -50,32 +50,10 @@ export function createChangeQueue(stack: cdk.Stack, ctx: StackContext): void {
   ctx.role.addToPolicy(
     new iam.PolicyStatement({ sid: "ChangeNotices", actions: ["sqs:SendMessage"], resources: [queue.queueArn] }),
   );
-  // The engine's side, attached to the connector's role like every `iamPolicy*`
-  // output: consume, post a dated wake-up in the same queue, and replay what
-  // was set aside once the fault is repaired.
-  new cdk.CfnOutput(stack, "iamPolicySqliteChangeQueue", {
-    value: JSON.stringify({
-      Version: "2012-10-17",
-      Statement: [
-        {
-          Effect: "Allow",
-          Action: [
-            "sqs:SendMessage",
-            "sqs:ReceiveMessage",
-            "sqs:DeleteMessage",
-            "sqs:ChangeMessageVisibility",
-            "sqs:GetQueueAttributes",
-          ],
-          Resource: [queue.queueArn],
-        },
-        {
-          Effect: "Allow",
-          Action: ["sqs:StartMessageMoveTask", "sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes"],
-          Resource: [setAside.queueArn],
-        },
-      ],
-    }),
-  });
+  // The engine's own grant is NOT an `iamPolicy*` output: the connector package
+  // attaches those to its auth Lambda and its site authorizer too, and neither
+  // may receive, delete or post a notice. It is written over there, on the one
+  // role that needs it, with the names above.
 }
 
 /**

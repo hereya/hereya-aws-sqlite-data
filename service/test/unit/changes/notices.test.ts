@@ -1,5 +1,6 @@
 // Grouping, retrying, and what a notice is made of (changes/notices.ts).
 import assert from "node:assert/strict";
+import { setTimeout as sleep } from "node:timers/promises";
 import { mock, test } from "node:test";
 import { ChangeNotices, type Notice, type SendBatch } from "../../../src/changes/notices.ts";
 
@@ -9,6 +10,7 @@ function setup(t: { after: (fn: () => void) => void }, send?: SendBatch, tables:
   const sizes: number[] = [];
   const state = { send: send ?? (async () => []) };
   const notices = new ChangeNotices({
+    now: Date.now, // the mocked one
     tablesOf: (key) => tables[key],
     send: async (bodies) => {
       const failed = await state.send(bodies);
@@ -87,6 +89,43 @@ test("a batch half refused: only the refused half is sent again", async (t) => {
   refused = [];
   await pass(6);
   assert.deepEqual(sent.map((n) => n.appId), ["a", "b"]);
+});
+
+test("an app whose notice keeps failing delays no other: a new one leaves after its 5 s", async (t) => {
+  const { notices, sent, state, pass } = setup(t, async () => [0]);
+  notices.changed("o/a", ["t"]);
+  await pass(45); // three failures: the next try is far away
+  state.send = async () => [];
+  notices.changed("o/b", ["t"]);
+  await pass(5);
+  assert.deepEqual(sent.map((n) => n.appId), ["b"]);
+  await pass(60);
+  assert.deepEqual(sent.map((n) => n.appId), ["b", "a"]);
+});
+
+test("the wall clock steps back an hour: notices still leave, and their age still shows", async (t) => {
+  const real = Date.now;
+  let stepMs = 0;
+  Date.now = () => real() + stepMs; // in place BEFORE the instance takes its clock
+  t.after(() => void (Date.now = real));
+  let sent = 0;
+  let up = false;
+  const notices = new ChangeNotices({
+    tablesOf: () => undefined,
+    quietMs: 100,
+    maxWaitMs: 5_000,
+    send: async (bodies) => (up ? ((sent += bodies.length), []) : bodies.map((_, i) => i)),
+  });
+  t.after(() => notices.stop());
+  notices.changed("o/a", ["t"]);
+  await sleep(20);
+  stepMs = -3_600_000;
+  await sleep(1_500);
+  assert.ok(notices.ageSeconds()! >= 1, "the alarm must see it");
+  up = true;
+  notices.changed("o/b", ["t"]);
+  await sleep(400);
+  assert.equal(sent, 1, "held by a timer armed an hour ahead");
 });
 
 test("twenty-five apps leave ten at a time; a write during a send gets its own notice", async (t) => {

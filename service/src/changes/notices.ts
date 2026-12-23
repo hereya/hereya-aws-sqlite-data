@@ -43,6 +43,9 @@ interface Entry {
   all: boolean;
   firstAt: number;
   lastAt: number;
+  /** Failed sends, and when to try again: one app's trouble delays no other. */
+  failures: number;
+  retryAt: number;
 }
 
 export interface ChangeNoticesOptions {
@@ -51,6 +54,7 @@ export interface ChangeNoticesOptions {
   tablesOf: (appKey: string) => readonly string[] | undefined;
   quietMs?: number;
   maxWaitMs?: number;
+  /** MONOTONIC by default: a wall clock set back would hold every notice, and hide its age. */
   now?: () => number;
 }
 
@@ -66,30 +70,30 @@ export class ChangeNotices {
   private waiting = new Map<string, Entry>();
   private sending = new Map<string, Entry>();
   private timer: NodeJS.Timeout | null = null;
-  private failures = 0;
-  private retryAt = 0;
+  private timerAt = 0;
   private stopped = false;
 
   constructor(opts: ChangeNoticesOptions) {
     this.opts = opts;
     this.quietMs = opts.quietMs ?? QUIET_MS;
     this.maxWaitMs = opts.maxWaitMs ?? MAX_WAIT_MS;
-    this.now = opts.now ?? Date.now;
+    this.now = opts.now ?? (() => performance.now());
   }
 
   /** These tables of the app changed, and it is committed. */
   changed(appKey: string, tables: readonly string[]): void {
     const entry = this.entry(appKey);
     for (const name of tables) entry.tables.add(name);
-    this.arm();
+    this.arm(this.dueAt(entry));
   }
 
   /** Something may have been missed: ask for the whole app. Nothing if it watches nothing. */
   reread(appKey: string, reason: RereadReason): void {
     if (this.opts.tablesOf(appKey) === undefined) return;
-    this.entry(appKey).all = true;
+    const entry = this.entry(appKey);
+    entry.all = true;
     log({ event: "reread", appKey, reason });
-    this.arm();
+    this.arm(this.dueAt(entry));
   }
 
   /** How long the oldest notice has been waiting; null = none. What the alarm watches. */
@@ -110,24 +114,24 @@ export class ChangeNotices {
   private entry(appKey: string): Entry {
     const at = this.now();
     let entry = this.waiting.get(appKey);
-    if (!entry) this.waiting.set(appKey, (entry = { tables: new Set(), all: false, firstAt: at, lastAt: at }));
+    if (!entry) this.waiting.set(appKey, (entry = { tables: new Set(), all: false, firstAt: at, lastAt: at, failures: 0, retryAt: 0 }));
     entry.lastAt = at;
     return entry;
   }
 
   private dueAt(entry: Entry): number {
-    return Math.max(this.retryAt, Math.min(entry.lastAt + this.quietMs, entry.firstAt + this.maxWaitMs));
+    return Math.max(entry.retryAt, Math.min(entry.lastAt + this.quietMs, entry.firstAt + this.maxWaitMs));
   }
 
-  /** One timer for everything. A write that only pushes a due date back leaves it alone. */
-  private arm(): void {
-    if (this.timer || this.stopped || this.sending.size > 0 || this.waiting.size === 0) return;
-    let next = Infinity;
-    for (const entry of this.waiting.values()) next = Math.min(next, this.dueAt(entry));
+  /** One timer for everything, moved only to an EARLIER date: a write that pushes its own back leaves it alone. */
+  private arm(at: number): void {
+    if (this.stopped || this.sending.size > 0 || (this.timer && this.timerAt <= at)) return;
+    if (this.timer) clearTimeout(this.timer);
+    this.timerAt = at;
     this.timer = setTimeout(() => {
       this.timer = null;
       void this.flush();
-    }, Math.max(0, next - this.now()));
+    }, Math.max(0, at - this.now()));
     this.timer.unref();
   }
 
@@ -152,19 +156,14 @@ export class ChangeNotices {
       }
       this.sending = new Map();
       for (const i of failed) this.putBack(...batch[i]!);
-      this.settle(batch.length, failed.length, error);
+      if (failed.length < batch.length) log({ event: "queued", notices: batch.length - failed.length });
+      if (failed.length > 0) log({ event: "queue-failed", kept: failed.length, oldestSeconds: this.ageSeconds(), message: error });
     }
-    this.arm();
-  }
-
-  private settle(total: number, failed: number, error: string): void {
-    if (failed < total) log({ event: "queued", notices: total - failed });
-    this.failures = failed > 0 ? this.failures + 1 : 0;
-    this.retryAt = failed > 0 ? this.now() + Math.min(RETRY_MAX_MS, RETRY_MIN_MS * 2 ** (this.failures - 1)) : 0;
-    if (failed > 0) log({ event: "queue-failed", kept: failed, attempt: this.failures, oldestSeconds: this.ageSeconds(), message: error });
+    if (this.waiting.size > 0) this.arm(Math.min(...[...this.waiting.values()].map((entry) => this.dueAt(entry))));
   }
 
   private putBack(appKey: string, entry: Entry): void {
+    entry.retryAt = this.now() + Math.min(RETRY_MAX_MS, RETRY_MIN_MS * 2 ** entry.failures++);
     const newer = this.waiting.get(appKey);
     if (newer) {
       for (const name of newer.tables) entry.tables.add(name);

@@ -1,6 +1,6 @@
 // The change notices' half of the stack (lib/stack/change-queue.ts): the queue
 // and its set-aside twin, the grant whose absence nothing else would show, the
-// wire to the service, the engine's own grant, and the alarms on a notice that waits.
+// wire to the service, no grant exported, and the alarms on a notice that waits.
 import assert from "node:assert/strict";
 import { before, test } from "node:test";
 import type { Template } from "aws-cdk-lib/assertions";
@@ -38,12 +38,10 @@ test("every cell is told where the queue is", () => {
   }
 });
 
-test("the engine consumes the queue, posts dated wake-ups in it, and can replay what was set aside", () => {
-  const raw = JSON.stringify(template.findOutputs("iamPolicySqliteChangeQueue").iamPolicySqliteChangeQueue?.Value);
-  for (const action of ["ReceiveMessage", "DeleteMessage", "GetQueueAttributes", "SendMessage", "StartMessageMoveTask"]) {
-    assert.ok(raw.includes(`sqs:${action}`), action);
-  }
-  assert.ok(!raw.includes("sqs:*") && !raw.includes('\\"*\\"'), "scoped to the two queues");
+test("no output hands the queue to the connector's roles", () => {
+  // `iamPolicy*` outputs reach its auth Lambda and site authorizer as well.
+  const outputs = Object.entries(template.toJSON().Outputs as Record<string, unknown>);
+  assert.deepEqual(outputs.filter(([, value]) => /ChangeQueue|sqs:/.test(JSON.stringify(value))).map(([name]) => name), []);
 });
 
 test("a notice that waits is alarmed on in the three places it can wait", () => {
