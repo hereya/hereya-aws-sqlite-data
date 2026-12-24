@@ -3,6 +3,7 @@ import * as autoscaling from "aws-cdk-lib/aws-autoscaling";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
 import type { StackContext } from "./context.ts";
 import { input } from "./inputs.ts";
+import { vmFallbackType } from "./vm-size.ts";
 
 export function createAsg(stack: cdk.Stack, ctx: StackContext): void {
   ctx.asg = buildAsg(stack, ctx, "Asg", ctx.launchTemplate);
@@ -35,7 +36,7 @@ export function buildAsg(stack: cdk.Stack, ctx: StackContext, id: string, launch
       launchTemplate,
       launchTemplateOverrides: [
         { instanceType: new ec2.InstanceType(ctx.instanceType) },
-        { instanceType: new ec2.InstanceType(input("fallbackInstanceType", "t4g.small")) },
+        { instanceType: new ec2.InstanceType(vmFallbackType(ctx.instanceType)) },
       ],
       instancesDistribution: {
         onDemandPercentageAboveBaseCapacity: 100 - spotPercentage,

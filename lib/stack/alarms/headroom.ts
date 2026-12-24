@@ -3,17 +3,13 @@ import * as cloudwatch from "aws-cdk-lib/aws-cloudwatch";
 import * as cwActions from "aws-cdk-lib/aws-cloudwatch-actions";
 import type { StackContext } from "../context.ts";
 import { input } from "../inputs.ts";
+import { vmMemoryHeadroomBytes } from "../vm-size.ts";
 
 export function createHeadroomAlarms(stack: cdk.Stack, ctx: StackContext): void {
   const alertTopic = ctx.alertTopic;
 
-  // Default 150 MB: on the default 916 MB instance that is roughly the point
-  // where ~150 more databases would no longer fit, i.e. enough warning to
-  // plan a bigger instance rather than discover the wall by hitting it.
-  const memoryHeadroomBytes = Number(input("memoryHeadroomBytes", "157286400"));
-  if (!Number.isFinite(memoryHeadroomBytes) || memoryHeadroomBytes <= 0) {
-    throw new Error(`invalid memoryHeadroomBytes: ${input("memoryHeadroomBytes", "157286400")}`);
-  }
+  // The 70 % rule, scaled to the VM's size (../vm-size.ts).
+  const memoryHeadroomBytes = vmMemoryHeadroomBytes(ctx.instanceType);
 
   // Default 1.5 GiB. Measured on the production volume 2026-08-25: 8.5 GB
   // total, 4.14 GB free, 2.10 GB of it the database directory — the disk is
@@ -49,7 +45,7 @@ export function createHeadroomAlarms(stack: cdk.Stack, ctx: StackContext): void 
   const memoryAlarm = new cloudwatch.Alarm(stack, "MemoryHeadroomAlarm", {
     alarmName: `${stack.stackName}-memory-headroom`,
     alarmDescription:
-      "Available memory on the Data API VM is low — litestream grows with the number of databases served, so this is the ceiling on how many apps this instance can hold",
+      "Available memory on the Data API VM is low — litestream grows with the number of databases served, so this is the ceiling on how many apps this instance can hold: move to the next size (dbInstanceType)",
     metric: new cloudwatch.Metric({
       namespace: "Dilaya/SqliteData",
       metricName: "MemoryAvailableBytes",

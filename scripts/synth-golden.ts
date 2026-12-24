@@ -26,7 +26,7 @@ fs.mkdirSync(outDir, { recursive: true });
 // Every input the stack reads, so a profile starts from a known-clean env and
 // a value left over from the previous profile can never leak into the next.
 const KEYS = [
-  "autoDelete", "bootRestoreConcurrency", "capabilityEnforce", "diskHeadroomBytes",
+  "autoDelete", "bootRestoreConcurrency", "capabilityEnforce", "dbInstanceType", "diskHeadroomBytes",
   "evictionIdleDays", "evictionSweepMs", "fallbackInstanceType", "instanceType",
   "litestreamL0Retention", "litestreamL0RetentionCheckInterval", "litestreamLevelIntervals",
   "litestreamRetention", "litestreamSyncIntervalMs", "maxInflightPerApp", "maxLiveWorkers",

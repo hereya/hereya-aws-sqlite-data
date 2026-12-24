@@ -3,6 +3,7 @@ import * as cloudwatch from "aws-cdk-lib/aws-cloudwatch";
 import * as cwActions from "aws-cdk-lib/aws-cloudwatch-actions";
 import type { StackContext } from "../context.ts";
 import { input } from "../inputs.ts";
+import { vmMemoryHeadroomBytes } from "../vm-size.ts";
 
 /**
  * The origin's four alarms (liveness.ts, headroom.ts), once more per extra
@@ -14,7 +15,7 @@ import { input } from "../inputs.ts";
  */
 export function createCellAlarms(stack: cdk.Stack, ctx: StackContext): void {
   const action = new cwActions.SnsAction(ctx.alertTopic);
-  const memoryHeadroomBytes = Number(input("memoryHeadroomBytes", String(150 * 1024 * 1024)));
+  const memoryHeadroomBytes = vmMemoryHeadroomBytes(ctx.instanceType);
   const diskHeadroomBytes = Number(input("diskHeadroomBytes", String(1.5 * 1024 * 1024 * 1024)));
 
   for (const { cellId, asg } of ctx.extraCells) {
