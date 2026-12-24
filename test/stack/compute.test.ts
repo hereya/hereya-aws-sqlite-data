@@ -93,3 +93,10 @@ test("encryption uses the AWS-managed key — no customer-managed key is wired i
   assert.equal(ebs.Iops, undefined, "IOPS is left to the snapshot's own value");
   assert.equal(ebs.Throughput, undefined, "throughput is left to the snapshot's own value");
 });
+
+test("a database can be put back as it was up to 30 days ago", () => {
+  // 72h until 0.1.71: a mistake noticed the following week could not be undone.
+  const lts = template.findResources("AWS::EC2::LaunchTemplate");
+  const userData = JSON.stringify(Object.values(lts)[0]!.Properties.LaunchTemplateData.UserData);
+  assert.match(userData, /LITESTREAM_RETENTION=[^A-Za-z]*720h/);
+});

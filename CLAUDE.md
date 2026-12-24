@@ -1045,6 +1045,40 @@ was redeployed) took an `ssm send-command` on the production VM.
   `stats count() by code, orgId, appId | sort count() desc`.
 - Empty `REFUSAL_LOG_GROUP` = nothing shipped (local runs, every in-process test boot).
 
+## Watched tables tell the automations engine (2026-12-23, `service/src/changes/`)
+
+"Quand… alors…" automations need to know that a table moved. The contract (field, queue, message,
+switch) is in README "Watched tables". What matters when touching it:
+
+- **It sits under every customer write**, so three things are not negotiable. Nothing watched =
+  nothing installed (one test per message, no prepared statement). The `setAuthorizer` callback
+  catches everything and ALWAYS answers OK — one that throws refuses the statement. And no request
+  ever awaits the queue: `ChangeNotices.changed` is a Map entry, a timer does the sending.
+- **When in doubt it reports**: a broken detection names every watched table, any `ALTER TABLE` does
+  too (a rebuild ends with `new_x RENAME TO x`, which never names `x`), and rows undone by an SQL
+  `ROLLBACK` inside a script count. A useless notice costs a re-read, a missing one a silent loss.
+  Silent on purpose: a statement that touched no row, and `CREATE TABLE IF NOT EXISTS` on an existing
+  table — SQLite announces it, only a new `schema_version` counts.
+- **Inside a transaction the names wait for the COMMIT**; a list that changed while it was open makes
+  the COMMIT report everything, because it may have written before it was watched.
+- **The list lives outside the registry's status cache** (`changes/watch-list.ts`): the poll empties
+  that cache every 30 s, and a statement caught in between would have found no list. A Scan never
+  overwrites it either (eventually consistent): it only fills what is unknown, i.e. at boot.
+- **Nothing is persisted.** Every way memory can be lost is a fact this machine sees, and asks for the
+  app to be re-read: executor killed, process started, app joined the served set (hot-add or arrival
+  from another cell), switch back on. A NEW way to lose an executor or a process must do the same.
+- The engine's failures are the queue's business: 5 receives, then `-changes-dlq` and its alarm;
+  replay with `StartMessageMoveTask` once repaired.
+- **The queue is never exported** (no `iamPolicy*` output): those are attached to the connector's auth
+  Lambda and site authorizer too. Its package writes the grant itself, main Lambda only.
+- **Time is `performance.now()`** in `notices.ts`: a wall clock set back would arm the only timer an hour
+  ahead and clamp the age to 0, so the alarm would sleep through it.
+- Node 24.24.0 came with it: SQLite 3.53.4 → 3.54.1, which refuses to ADD or RENAME a column to
+  `rowid` / `oid` / `_rowid_` (README).
+- `scripts/acceptance/watched-trial.mjs` is the trial on a throwaway stack.
+- Measured on a laptop, IPC included (median): small write 24 µs before and after with nothing
+  watched, 28-35 µs watched; a 50 000-row import is the same in all three cases (17-21 ms).
+
 ## Capacity telemetry (2026-08-24, `service/src/capacity.ts`)
 
 The heartbeat answers "is it alive". These answer the question that arrives

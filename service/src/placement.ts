@@ -5,10 +5,9 @@
 // without changing anything production can observe: there is still one cell,
 // and an app with no placement row belongs to it.
 //
-// A CELL is one serving VM plus its replacement slot — the unit that survives
-// an instance roll. Placement is keyed by cell, never by instance id: an
-// instance id changes at every deploy, and a placement that had to be rewritten
-// for 100 apps on each roll would put a per-app loop back on the outage path.
+// A CELL is one serving VM plus its replacement slot — the unit that survives an instance roll. Placement is keyed by
+// cell, never by instance id: an instance id changes at every deploy, and a placement that had to be rewritten for 100
+// apps on each roll would put a per-app loop back on the outage path.
 //
 // Rows live in a fixed partition of the registry table (the `_writestats` /
 // `_handover` trick — org ids are UUIDs, so the literal cannot collide):
@@ -18,13 +17,14 @@
 // **No row = the origin cell.** That is what lets this ship with no migration:
 // the partition is empty, so the origin cell owns everything, exactly as before.
 //
-// An ORG row (sk = "<orgId>", no slash) places every app of that org that has
-// no row of its own — how a NEW org lands on another cell while no VM may write
-// here yet (t_dbmove_p3_relay_cells). ⚠️ Only for an org with no database yet:
-// a row is a statement of where the file IS, it moves nothing.
+// An ORG row (sk = "<orgId>", no slash) places every app of that org that has no row of its own — how a NEW org lands on
+// another cell while no VM may write here yet (t_dbmove_p3_relay_cells). ⚠️ Only for an org with no database yet: a row
+// is a statement of where the file IS, it moves nothing.
 import { DynamoDBClient, QueryCommand, type AttributeValue } from "@aws-sdk/client-dynamodb";
 import { ServiceError } from "./errors.ts";
-import type { AppRef, Registry, RegistryStatus } from "./registry.ts";
+import type { AppRef } from "./registry.ts";
+
+export { PlacedRegistry } from "./placement/placed-registry.ts";
 
 export const PLACEMENT_PARTITION = "_placement";
 /** The cell that owns every app without a placement row. */
@@ -170,50 +170,5 @@ export class DdbPlacement implements Placement {
     this.owners = owners;
     this.loadedAt = this.now();
     return owners;
-  }
-}
-
-/**
- * The registry as THIS cell sees it. `listActive` is what the boot restore and
- * the reconcile build the served set from — and the reconcile DELETES the local
- * file of any served app missing from that list. So the filter lives here,
- * below every caller: a third path cannot forget it.
- *
- * `lookup` is left alone on purpose. "Active" and "held here" are two facts,
- * and the request gate needs to tell them apart (403 vs 421).
- */
-export class PlacedRegistry implements Registry {
-  private readonly inner: Registry;
-  private readonly placement: Placement;
-
-  constructor(inner: Registry, placement: Placement) {
-    this.inner = inner;
-    this.placement = placement;
-  }
-
-  lookup(orgId: string, appId: string): Promise<RegistryStatus> {
-    return this.inner.lookup(orgId, appId);
-  }
-
-  heldHere(orgId: string, appId: string): Promise<boolean> {
-    return this.placement.isMine(orgId, appId);
-  }
-
-  holderOf(orgId: string, appId: string): Promise<string> {
-    return this.placement.holderOf(orgId, appId);
-  }
-
-  /** Placement only — what a relay re-reads on a peer's 421, without paying a registry Scan. */
-  reloadPlacement(): void {
-    this.placement.reload();
-  }
-
-  async listActive(): Promise<AppRef[]> {
-    return this.placement.filterMine(await this.inner.listActive());
-  }
-
-  async reload(): Promise<void> {
-    this.placement.reload();
-    await this.inner.reload();
   }
 }

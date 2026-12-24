@@ -36,7 +36,7 @@ connector Lambda ──SigV4──▶ API Gateway (HTTP API, IAM auth)
 - **App lifecycle is runtime**: adding an app = a DynamoDB registry row (`org_id`,
   `sk=app#<appId>`, `status=active`) — discovered by poll, `POST /admin/sync`, or
   request-path hot-add (restore-before-first-query). Never a CDK redeploy.
-- **Six alarms on one topic** (`AlertTopic` → the Telegram relay when its two inputs are set):
+- **Six alarms on one topic** (`AlertTopic` → the `HeartbeatRelay`, built when its Telegram pair OR `alarmConnectorFunctionArn` is set — Telegram and the ops-agent wake are independent, optional halves):
   `<stack>-heartbeat` and `<stack>-no-instance` watch liveness (dead-man treatment — missing data
   BREACHES); `<stack>-registry-system-errors` and `<stack>-registry-throttles` watch the registry
   table's `SystemErrors`/`ThrottledRequests` (≥1 over 5 min, missing data is HEALTHY);
@@ -138,7 +138,9 @@ Inputs (env/`-p`): `dbInstanceType` (t4g.micro; historical name `instanceType`),
 `maxInflightPerApp`, `maxLiveWorkers`, `registryPollSeconds`, `litestreamSyncIntervalMs`,
 `litestreamRetention`, `litestreamL0Retention`, `litestreamL0RetentionCheckInterval`,
 `litestreamLevelIntervals`, `amiId`, `telegramBotTokenParam` (SSM SecureString *name*),
-`telegramChatId`.
+`telegramChatId`, `alarmConnectorFunctionArn` (the connector Lambda the relay wakes on each alarm
+transition, with the connector package's own envelope — the connector lands it in the ops console;
+wake-only is valid, Telegram is optional since 0.1.70).
 
 **The housekeeping cadences are the S3 request bill; `litestreamSyncIntervalMs` is the loss
 window. They are different axes.** Litestream runs the L0 retention sweep and each compaction
@@ -205,6 +207,32 @@ Outputs: `dataApiUrl`, `awsRegion`, `registryTableName`, `sqliteReplicaBucketNam
 `iamPolicySqliteDataApi` (execute-api:Invoke), `iamPolicySqliteRegistry` (DDB writes) —
 the `iamPolicy*` outputs auto-attach to the consuming app's Lambda role.
 
+### Watched tables: "this table changed" notices (0.1.73)
+
+An app whose registry row carries **`watchedTables`** has its writes to those tables announced on
+an SQS queue. No row carries it = nothing is installed in any executor and nothing is sent.
+
+| What | Exactly |
+|---|---|
+| Registry field | `watchedTables` on the app row (`org_id`, `app#<appId>`): a DynamoDB **String Set** of table names (case-insensitive). `ADD` / `DELETE` it with `UpdateItem`; DynamoDB drops the attribute with its last name |
+| Starting to watch | write the field, wait **60 s** (30 s of registry cache + the 20 s a statement may run + a margin), THEN take the baseline. An open transaction needs no longer wait: its COMMIT reports |
+| Queue | `<stackName>-changes` (standard; visibility 6 min, so a consumer's timeout must not exceed that; 14 days). After 5 failures a notice goes to `<stackName>-changes-dlq` |
+| Consumer's rights | not an output: `iamPolicy*` outputs reach every role of the connector, authorizers included. `dilaya-aws-mcp-connector-lambda` grants its main Lambda alone, from the names above |
+| Message | `{"v":1,"type":"tables-changed","orgId":"…","appId":"…","tables":["…"]}`; **no `tables` = re-read everything the app watches** |
+| Delay | 5 s after the last write, 30 s after the first at most; one notice per app |
+| Guarantees | at least once, no order, false positives possible: re-read and compare, never act on the notice itself |
+| Off switch | `PutItem {org_id:"_watch", sk:"switch", off:true}` in the registry table: detection stops on every cell within `registryPollSeconds`, no machine replaced. Delete the row to resume; every watched app is then re-read once |
+
+Alarms: `<stack>-change-notice-age` (a cell cannot reach the queue), `<stack>-change-queue-age`
+(nobody consumes it), `<stack>-change-set-aside` (the consumer kept failing).
+
+### Node 24.24.0: SQLite 3.53.4 becomes 3.54.1 (0.1.73)
+
+One statement that used to pass is now refused with `SQL_ERROR`: `ALTER TABLE` may no longer create a
+column named like the row id. `ADD COLUMN rowid` / `oid` / `_rowid_` answers "cannot add rowid
+alias", and `RENAME COLUMN x TO _rowid_` (or the two others) "cannot rename to rowid alias".
+`CREATE TABLE` with such a column still works.
+
 ## Development
 
 ```bash
@@ -227,6 +255,7 @@ node scripts/acceptance/cut-network.mjs <stackName>               # SG swap → 
 node scripts/acceptance/quota.mjs <dataApiUrl> <registryTable>    # db cap: refused past it, reads/DELETE/VACUUM still pass, lifting it unblocks
 node scripts/acceptance/noisy-neighbor.mjs <stackName>            # flood one app → other app unaffected
 .toolchain/node/bin/node scripts/acceptance/restore-legacy-0-3.mjs <stackName>  # 0.3-format replica restored by the 0.5 service
+.toolchain/node/bin/node scripts/acceptance/watched-trial.mjs dilayadev-<name> <step>  # watched tables, step by step (its header has the whole trial, up and back)
 ```
 
 ## Ops runbook
