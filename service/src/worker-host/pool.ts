@@ -1,5 +1,6 @@
 import { ServiceError } from "../errors.ts";
-import { AppWorker, type AppWorkerCallbacks } from "./app-worker.ts";
+import { AppWorker } from "./app-worker.ts";
+import type { AppWorkerCallbacks } from "./types.ts";
 
 export interface WorkerPoolOptions {
   maxLiveWorkers: number;

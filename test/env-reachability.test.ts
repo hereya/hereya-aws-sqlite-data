@@ -55,6 +55,8 @@ const NOT_THE_STACK_S_JOB = new Set([
   // How long a new app waits for a worker when none can be evicted: bounded by
   // the gateway's 30 s, not by anything a deployment knows.
   "WORKER_WAIT_MS",
+  // From how many MB an executor's memory is worth a journal line: it limits nothing.
+  "CHILD_MEMORY_LOG_MB",
   // Database moves (service/src/move/): the drain wait, the size above which a
   // move must be forced, how long the cell an app left keeps its files.
   "MOVE_DRAIN_MS",

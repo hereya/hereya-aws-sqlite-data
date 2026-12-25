@@ -4,6 +4,7 @@
 import type { ChangeNoticesOptions } from "../changes/notices.ts";
 import type { Config } from "../config.ts";
 import { AppManager, appKeyOf } from "../apps.ts";
+import { startChildMemory } from "../child-memory.ts";
 import { Limiter } from "../limits.ts";
 import { Litestream } from "../litestream.ts";
 import { DbQuotaGuard } from "../quota.ts";
@@ -45,7 +46,8 @@ export async function bootService(cfg: Config, opts: { installSignalHandlers?: b
   const litestream = new Litestream(cfg);
   const txRegistry = new TxRegistry({ idleMs: cfg.txIdleMs, maxMs: cfg.txMaxMs });
   const notices = createChangeNotices(cfg, registry, opts.changes);
-  const manager = new AppManager(cfg, createWorkerPool(cfg, txRegistry, registry, notices));
+  const childMemory = startChildMemory(cfg.childMemoryLogMb);
+  const manager = new AppManager(cfg, createWorkerPool(cfg, txRegistry, registry, notices, childMemory));
   const limiter = new Limiter({ maxPerApp: cfg.maxInflightPerApp, maxTotal: cfg.maxInflightTotal });
   const sync = new AppSync(registry, manager, litestream, cfg.bootRestoreConcurrency);
   const orgReader = createOrgQuotaReader(cfg); // the cap AND the freeze: one org row
@@ -200,6 +202,7 @@ export async function bootService(cfg: Config, opts: { installSignalHandlers?: b
       clearInterval(poller);
       watcher?.stop();
       notices?.stop();
+      childMemory?.stop();
       if (evictionSweep) clearInterval(evictionSweep);
       heartbeat.stop();
       await refusals?.stop();

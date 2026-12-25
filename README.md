@@ -116,6 +116,14 @@ process, where they blocked the transaction itself for the busy timeout and then
 `database is locked` — see CLAUDE.md "An open transaction holds the app's autocommit writes".)
 Journal: `{"type":"tx-hold", appKey, event, held, waitedMs}`.
 
+**Memory of the executors (measured, not limited).** While a statement runs, the resident memory of
+its app's process is read every 100 ms (Linux only). Journal, never with SQL or values:
+`{"type":"child-memory","event":"request-peak", appKey, peakMb, ms, children, childrenMb}` when the
+peak passes `CHILD_MEMORY_LOG_MB` (default 200) — `children`/`childrenMb` are all the live executors
+at that moment — and, once a minute while there is one,
+`{"type":"child-memory","event":"summary", children, totalMb, largestMb, availableMb}`.
+Statements shorter than 100 ms are not sampled; a batch counts each parameter set separately.
+
 **Org database quota.** `/query` and `/batch-execute` refuse a write with `DB_QUOTA_EXCEEDED`
 (429) once the org's databases reach `maxDbMb`, read off the registry's `sk='org'` row (dilaya.eu
 decides the number, the connector caches it there). This is where the cap has to live: a per-app
