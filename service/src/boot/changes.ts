@@ -1,6 +1,7 @@
 // Wiring of the change notices (changes/) — kept out of service.ts (220-line cap).
 import { ChangeNotices, type ChangeNoticesOptions } from "../changes/notices.ts";
 import { createQueueSender } from "../changes/queue.ts";
+import type { ChildMemory } from "../child-memory.ts";
 import type { Config } from "../config.ts";
 import type { Registry } from "../registry.ts";
 import type { AppSync } from "../sync.ts";
@@ -19,12 +20,13 @@ export function createChangeNotices(cfg: Config, registry: Registry, overrides?:
 }
 
 /** The executors, telling the notices what they changed — and when one was killed. */
-export function createWorkerPool(cfg: Config, txRegistry: TxRegistry, registry: Registry, notices: ChangeNotices | null): WorkerPool {
+export function createWorkerPool(cfg: Config, txRegistry: TxRegistry, registry: Registry, notices: ChangeNotices | null, memory: ChildMemory | null = null): WorkerPool {
   return new WorkerPool({
     maxLiveWorkers: cfg.maxLiveWorkers,
     waitForRoomMs: cfg.workerWaitMs,
     workerPath: resolveWorkerPath(),
     callbacks: {
+      memory,
       onTxInvalidated: (appKey) => {
         txRegistry.deleteByAppKey(appKey);
         // It may have committed and died before saying so.

@@ -116,6 +116,19 @@ process, where they blocked the transaction itself for the busy timeout and then
 `database is locked` — see CLAUDE.md "An open transaction holds the app's autocommit writes".)
 Journal: `{"type":"tx-hold", appKey, event, held, waitedMs}`.
 
+**Memory of the executors (measured, not limited).** The memory of each app's process is read from
+`/proc/<pid>/status` (Linux only) every 100 ms while a statement runs and once as it ends, without the
+answer waiting for it. Journal, never with SQL or values:
+`{"type":"child-memory","event":"request-peak", appKey, peakMb, basis, growthMb, ms, children, childrenMb}`
+when a statement took its process over `CHILD_MEMORY_LOG_MB` (default 200), or made it grow by 64 MB or
+more — not when it merely ran on one that was already big. `basis`: `kernel` = the kernel's own peak
+(VmHWM), and no other statement can have caused it; `shared` = the same, but another statement ran before
+it could be read and may be the cause; `sampled` = the largest size seen, possibly below the true peak.
+`growthMb` is 0 when the size before is not known. `children`/`childrenMb` are all the live executors.
+Once a minute while there is one:
+`{"type":"child-memory","event":"summary", children, totalMb, largestMb, largestPeakMb, availableMb}`
+(`largestPeakMb`: the highest a live executor ever reached). Each parameter set of a batch is a statement.
+
 **Org database quota.** `/query` and `/batch-execute` refuse a write with `DB_QUOTA_EXCEEDED`
 (429) once the org's databases reach `maxDbMb`, read off the registry's `sk='org'` row (dilaya.eu
 decides the number, the connector caches it there). This is where the cap has to live: a per-app

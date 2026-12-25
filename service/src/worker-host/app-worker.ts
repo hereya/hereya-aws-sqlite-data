@@ -1,19 +1,9 @@
 import { fork, type ChildProcess } from "node:child_process";
 import { BUSY_MESSAGE, BUSY_TIMEOUT_MS } from "../busy-timeout.ts";
 import { ServiceError, type ErrorCode } from "../errors.ts";
-import type { SqliteBindable, StatementResult } from "../marshalling.ts";
+import type { StatementResult } from "../marshalling.ts";
 import { TxHold } from "./tx-hold.ts";
-
-export interface ExecRequest {
-  sql: string;
-  binds: Record<string, SqliteBindable>;
-  useTx: boolean;
-  mode: "single" | "script";
-  includeMetadata: boolean;
-  maxResponseBytes: number;
-  /** Org-quota room in bytes (see quota/ceiling.ts); undefined = keep the current ceiling. */
-  growBytes?: number | null;
-}
+import type { AppWorkerCallbacks, ExecRequest } from "./types.ts";
 
 interface Job {
   msg: Record<string, unknown>;
@@ -22,13 +12,6 @@ interface Job {
   reject: (err: ServiceError) => void;
 }
 
-export interface AppWorkerCallbacks {
-  /** Fired when the executor died (timeout/crash) and any open tx is gone. */
-  onTxInvalidated: (appKey: string) => void;
-  /** The app's watched tables, read as each job leaves; and what a job changed (changes/). */
-  watchFor?: (appKey: string) => readonly string[] | undefined;
-  onChanged?: (appKey: string, tables: string[]) => void;
-}
 const CLOSE_GRACE_MS = 1000;
 
 /**
@@ -52,6 +35,7 @@ export class AppWorker {
   private readonly queue: Job[] = [];
   private inflight: Job | null = null;
   private timer: NodeJS.Timeout | null = null;
+  private endMemoryWatch: (() => void) | undefined;
   private nextId = 1;
   private closed = false;
   private readonly txHold: TxHold<Job>;
@@ -115,6 +99,7 @@ export class AppWorker {
       serialization: "advanced",
       stdio: ["ignore", "inherit", "inherit", "ipc"],
     });
+    this.callbacks.memory?.spawned(child);
     child.unref();
     child.channel?.unref();
     // Every handler ignores events from a child that is no longer current:
@@ -155,7 +140,9 @@ export class AppWorker {
     const watch = this.callbacks.watchFor?.(this.appKey);
     if (watch) job.msg.watch = watch;
     try {
-      this.ensureChild().send(job.msg);
+      const child = this.ensureChild();
+      child.send(job.msg);
+      this.endMemoryWatch = this.callbacks.memory?.watch(this.appKey, child);
     } catch (err) {
       this.inflight = null;
       job.reject(new ServiceError("INTERNAL", `failed to dispatch to sql executor: ${(err as Error).message}`));
@@ -210,7 +197,10 @@ export class AppWorker {
     while (this.queue.length > 0) this.queue.shift()!.reject(err);
   }
 
+  /** The statement is over, whichever way. */
   private clearTimer(): void {
+    this.endMemoryWatch?.();
+    this.endMemoryWatch = undefined;
     if (this.timer) {
       clearTimeout(this.timer);
       this.timer = null;

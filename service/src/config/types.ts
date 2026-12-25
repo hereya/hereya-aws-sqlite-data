@@ -12,6 +12,8 @@ export interface Config {
   maxLiveWorkers: number;
   /** How long a new app waits for a worker when none can be evicted; then 503. */
   workerWaitMs?: number;
+  /** A statement whose executor goes over this many MB is logged (child-memory.ts). Limits nothing. */
+  childMemoryLogMb: number;
   txIdleMs: number;
   txMaxMs: number;
   maxResponseBytes: number;

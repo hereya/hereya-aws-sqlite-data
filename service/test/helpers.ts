@@ -75,6 +75,7 @@ export async function startTestService(
     maxInflightPerApp: 16,
     maxInflightTotal: 64,
     maxLiveWorkers: 8,
+    childMemoryLogMb: 200,
     txIdleMs: 15_000,
     txMaxMs: 60_000,
     maxResponseBytes: 1_048_576,
