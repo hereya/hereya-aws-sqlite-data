@@ -16,6 +16,7 @@ import {
   type StatementResult,
 } from "./marshalling.ts";
 import { WriteCeiling } from "./quota/ceiling.ts";
+import { withStatement } from "./statement.ts";
 import { loadVec, resolveVec0Path } from "./vec.ts";
 
 interface ExecMessage {
@@ -111,8 +112,10 @@ function toSafeNumber(v: number | bigint): number {
 }
 
 function execSingle(msg: ExecMessage): StatementResult {
-  const db = conn(msg.useTx);
-  const stmt = db.prepare(msg.sql);
+  return withStatement(conn(msg.useTx), msg.sql, (stmt) => runStatement(stmt, msg));
+}
+
+function runStatement(stmt: StatementSync, msg: ExecMessage): StatementResult {
   stmt.setReadBigInts(true);
   stmt.setAllowBareNamedParameters(true);
   const cols = columnMetadata(stmt);
@@ -134,8 +137,7 @@ function execSingle(msg: ExecMessage): StatementResult {
 }
 
 function totalChanges(db: DatabaseSync): number {
-  const row = db.prepare("SELECT total_changes() AS c").get() as { c: number | bigint };
-  return toSafeNumber(row.c);
+  return withStatement(db, "SELECT total_changes() AS c", (stmt) => toSafeNumber((stmt.get() as { c: number | bigint }).c));
 }
 
 function execScript(msg: ExecMessage): StatementResult {
